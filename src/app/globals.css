@@ -1,0 +1,202 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --bg-page: #f3f5f7;
+  --bg-surface: #ffffff;
+  --bg-muted: #e6ebf0;
+  --text-primary: #131a24;
+  --text-secondary: #465362;
+  --border-subtle: #cfd8e2;
+  --border-control: #5f6e7f;
+  --accent: #1d4e89;
+  --accent-hover: #153b69;
+  --accent-ink: #ffffff;
+  --high-fg: #145338;
+  --high-bg: #e0f2e9;
+  --med-fg: #734407;
+  --med-bg: #fbf0d9;
+  --low-fg: #961e1e;
+  --low-bg: #fce8e8;
+  --info-fg: #1d4e89;
+  --info-bg: #e3eef9;
+  --neutral-fg: #384656;
+  --neutral-bg: #e8edf2;
+  --shadow-focal: 0 12px 30px -14px rgba(19, 26, 36, 0.16);
+  --shadow-widget: 0 18px 42px -14px rgba(19, 26, 36, 0.28);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-page: #11151b;
+  --bg-surface: #181e26;
+  --bg-muted: #222a35;
+  --text-primary: #edf2f7;
+  --text-secondary: #a8b5c4;
+  --border-subtle: #2d3745;
+  --border-control: #7f8fa2;
+  --accent: #72b7ff;
+  --accent-hover: #90c7ff;
+  --accent-ink: #0b131d;
+  --high-fg: #93dfb8;
+  --high-bg: #113022;
+  --med-fg: #f6cf83;
+  --med-bg: #38250a;
+  --low-fg: #ffb2b2;
+  --low-bg: #3d1515;
+  --info-fg: #a6d0ff;
+  --info-bg: #142942;
+  --neutral-fg: #c4d0dd;
+  --neutral-bg: #252e3a;
+  --shadow-focal: 0 14px 34px -14px rgba(0, 0, 0, 0.56);
+  --shadow-widget: 0 22px 48px -12px rgba(0, 0, 0, 0.68);
+}
+
+@layer base {
+  html {
+    background-color: var(--bg-page);
+    color: var(--text-primary);
+    font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--bg-page);
+    color: var(--text-primary);
+    min-height: 100dvh;
+    overflow-x: clip;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-serif), Georgia, serif;
+    letter-spacing: -0.015em;
+  }
+
+  code,
+  pre,
+  .font-mono-data {
+    font-family: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  a[href],
+  button:not(:disabled),
+  summary,
+  select:not(:disabled),
+  label[for],
+  input[type="checkbox"]:not(:disabled),
+  input[type="radio"]:not(:disabled),
+  input[type="range"]:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"]),
+  [role="switch"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled,
+  input:disabled,
+  textarea:disabled,
+  [aria-disabled="true"] {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
+
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  input,
+  select,
+  textarea {
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+    border: 1px solid var(--border-control);
+    border-radius: 4px;
+    transition: border-color 150ms ease, background-color 150ms ease;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--text-secondary);
+    opacity: 0.9;
+  }
+}
+
+.plumbline-active {
+  border-left: 3px solid var(--accent);
+}
+
+.focal-elevation {
+  box-shadow: var(--shadow-focal);
+}
+
+.widget-elevation {
+  box-shadow: var(--shadow-widget);
+}
+
+.btn-primary {
+  background-color: var(--accent);
+  color: var(--accent-ink);
+  border: 1px solid var(--accent);
+  transition: background-color 150ms ease, border-color 150ms ease, transform 100ms ease;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background-color: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.btn-primary:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.btn-secondary {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-control);
+  transition: background-color 150ms ease, border-color 150ms ease, transform 100ms ease;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background-color: var(--bg-muted);
+  border-color: var(--accent);
+}
+
+.btn-secondary:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 60;
+  background: var(--accent);
+  color: var(--accent-ink);
+  padding: 0.75rem 1rem;
+  font-weight: 600;
+  border-radius: 4px;
+}
+
+.skip-link:focus {
+  left: 1rem;
+  top: 1rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

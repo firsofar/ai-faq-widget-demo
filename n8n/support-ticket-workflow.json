@@ -1,0 +1,430 @@
+{
+  "name": "Route Plumbline Support Tickets to Sheets, Gmail, and Slack",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "### Setup, Payload Contract, and Credentials (Zero Hardcoded Secrets)\nImport this blueprint and bind 4 native n8n credentials:\n1. `httpHeaderAuth` on Ticket Escalation Webhook (header: `X-Webhook-Secret`, matches `N8N_WEBHOOK_SECRET`).\n2. `googleSheetsOAuth2Api` on Append Ticket to Google Sheets (target tab: `SupportTickets`).\n3. `gmailOAuth2` on Send Ticket Receipt Email (sends confirmation with ticket ID and SLA target).\n4. `slackApi` on Alert Support On-Call in Slack (`#support-escalations`) and Alert Ops on Ticket Sync Failure (`#ops-alerts`).\nExpected payload: `{ event: 'support.ticket.created', receivedAt, ticket: { ticketNumber, subject, category, priority, assignedQueue, customerName, customerEmail, workspaceSlug, summary, triggerReason, confidenceAtEscalation, slaDueAt } }`.",
+        "height": 280,
+        "width": 500,
+        "color": 7
+      },
+      "id": "sticky-setup-credentials",
+      "name": "Setup and Credentials",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [120, -160]
+    },
+    {
+      "parameters": {
+        "content": "### Fast-Ack + Sequential Downstream Error Safety\nPayloads are validated synchronously with a Set IIFE before replying `400` or `202 Accepted` so the Next.js caller never times out. All 3 downstream network nodes run sequentially with `retryOnFail` (3x, 5s) and wire `main[1]` (`continueErrorOutput`) to `#ops-alerts` with execution ID, failed node name, and ticket reference. Also bind an instance-level Error Workflow in n8n Workflow Settings.",
+        "height": 280,
+        "width": 540,
+        "color": 5
+      },
+      "id": "sticky-reliability-note",
+      "name": "Reliability and Error Workflow Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [660, -160]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "support-ticket-escalation",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-webhook-trigger",
+      "name": "Ticket Escalation Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [160, 260],
+      "webhookId": "plumbline-support-ticket-escalation",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_HEADER_AUTH_CREDENTIAL_ID",
+          "name": "Plumbline Support Webhook Header Auth"
+        }
+      },
+      "notes": "Receives canonical support.ticket.created events from POST /api/tickets."
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "assign-ticket-validation",
+              "name": "validation",
+              "value": "={{ (() => {\n  // Single source-of-truth synchronous schema validator consumed by Is Ticket Valid? and Respond 400 Invalid Ticket\n  const body = $('Ticket Escalation Webhook').item.json.body || {};\n  const ticket = body.ticket || {};\n  const details = [];\n  const validCategories = ['billing', 'technical_bug', 'account_access', 'feature_request', 'general'];\n  const validPriorities = ['p1_urgent', 'p2_high', 'p3_normal'];\n  if (!ticket.ticketNumber || String(ticket.ticketNumber).trim().length < 4) details.push('ticket.ticketNumber is required');\n  if (!ticket.subject || String(ticket.subject).trim().length < 4) details.push('ticket.subject is required');\n  if (!validCategories.includes(ticket.category)) details.push('ticket.category is invalid');\n  if (!validPriorities.includes(ticket.priority)) details.push('ticket.priority is invalid');\n  if (!ticket.customerName || String(ticket.customerName).trim().length < 2) details.push('ticket.customerName is required');\n  if (!ticket.customerEmail || !String(ticket.customerEmail).includes('@')) details.push('ticket.customerEmail must be valid');\n  if (!ticket.summary || String(ticket.summary).trim().length < 4) details.push('ticket.summary is required');\n  if (!ticket.slaDueAt || Number.isNaN(Date.parse(ticket.slaDueAt))) details.push('ticket.slaDueAt must be a valid ISO timestamp');\n  return {\n    valid: details.length === 0,\n    validationError: details.length === 0 ? null : 'Support ticket webhook payload failed schema validation.',\n    details,\n    requiredSchema: {\n      event: 'support.ticket.created',\n      ticket: ['ticketNumber', 'subject', 'category', 'priority', 'customerName', 'customerEmail', 'summary', 'slaDueAt']\n    }\n  };\n})() }}",
+              "type": "object"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "node-validate-ticket",
+      "name": "Validate Ticket Payload",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [400, 260],
+      "notes": "Set IIFE schema validator consumed by both Is Ticket Valid? and Respond 400 Invalid Ticket."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-ticket-valid",
+              "leftValue": "={{ $('Validate Ticket Payload').item.json.validation.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-if-valid",
+      "name": "Is Ticket Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [640, 260]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({ error: 'validation_error', message: $('Validate Ticket Payload').item.json.validation.validationError, details: $('Validate Ticket Payload').item.json.validation.details, requiredSchema: $('Validate Ticket Payload').item.json.validation.requiredSchema }) }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "node-respond-400",
+      "name": "Respond 400 Invalid Ticket",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [900, 440]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({ status: 'accepted', ticketNumber: $('Ticket Escalation Webhook').item.json.body.ticket.ticketNumber, receivedAt: DateTime.now().toISO() }) }}",
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "node-respond-202",
+      "name": "Respond 202 Accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [900, 180]
+    },
+    {
+      "parameters": {
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "SupportTickets",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "ticket_number": "={{ $('Ticket Escalation Webhook').item.json.body.ticket.ticketNumber }}",
+            "priority": "={{ $('Ticket Escalation Webhook').item.json.body.ticket.priority }}",
+            "category": "={{ $('Ticket Escalation Webhook').item.json.body.ticket.category }}",
+            "assigned_queue": "={{ $('Ticket Escalation Webhook').item.json.body.ticket.assignedQueue }}",
+            "trigger_reason": "={{ $('Ticket Escalation Webhook').item.json.body.ticket.triggerReason }}",
+            "customer_name": "={{ $('Ticket Escalation Webhook').item.json.body.ticket.customerName }}",
+            "customer_email": "={{ $('Ticket Escalation Webhook').item.json.body.ticket.customerEmail }}",
+            "workspace_slug": "={{ $('Ticket Escalation Webhook').item.json.body.ticket.workspaceSlug }}",
+            "subject": "={{ $('Ticket Escalation Webhook').item.json.body.ticket.subject }}",
+            "summary": "={{ $('Ticket Escalation Webhook').item.json.body.ticket.summary }}",
+            "sla_due_at": "={{ $('Ticket Escalation Webhook').item.json.body.ticket.slaDueAt }}",
+            "logged_at": "={{ DateTime.now().toISO() }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "node-append-sheets",
+      "name": "Append Ticket to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1140, 180],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "Plumbline Support Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $('Ticket Escalation Webhook').item.json.body.ticket.customerEmail }}",
+        "subject": "={{ `[${$('Ticket Escalation Webhook').item.json.body.ticket.ticketNumber}] Plumbline Support received your request` }}",
+        "emailType": "text",
+        "message": "={{ `Hi ${$('Ticket Escalation Webhook').item.json.body.ticket.customerName},\n\nWe logged your support ticket ${$('Ticket Escalation Webhook').item.json.body.ticket.ticketNumber} (${$('Ticket Escalation Webhook').item.json.body.ticket.subject}) with our ${$('Ticket Escalation Webhook').item.json.body.ticket.assignedQueue} queue.\n\nTarget response deadline: ${DateTime.fromISO($('Ticket Escalation Webhook').item.json.body.ticket.slaDueAt).toUTC().toFormat('yyyy-MM-dd HH:mm')} UTC.\n\nSummary recorded:\n${$('Ticket Escalation Webhook').item.json.body.ticket.summary}\n\nReply directly to this email if you need to attach additional logs or invoice references.\n\nPlumbline Support Desk` }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "node-send-receipt",
+      "name": "Send Ticket Receipt Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1380, 180],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_GMAIL_CREDENTIAL_ID",
+          "name": "Plumbline Support Gmail OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-p1-or-billing",
+              "leftValue": "={{ $('Ticket Escalation Webhook').item.json.body.ticket.priority === 'p1_urgent' || $('Ticket Escalation Webhook').item.json.body.ticket.category === 'billing' }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-if-urgent",
+      "name": "Is P1 Urgent or Billing?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1620, 160]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#support-escalations",
+          "mode": "name"
+        },
+        "text": "={{ `[Plumbline Escalation] ${$('Ticket Escalation Webhook').item.json.body.ticket.ticketNumber} (${$('Ticket Escalation Webhook').item.json.body.ticket.priority.toUpperCase()} / ${$('Ticket Escalation Webhook').item.json.body.ticket.category}) from ${$('Ticket Escalation Webhook').item.json.body.ticket.customerName} (${$('Ticket Escalation Webhook').item.json.body.ticket.workspaceSlug}). Trigger: ${$('Ticket Escalation Webhook').item.json.body.ticket.triggerReason}. SLA due: ${DateTime.fromISO($('Ticket Escalation Webhook').item.json.body.ticket.slaDueAt).toUTC().toFormat('yyyy-MM-dd HH:mm')} UTC. Summary: ${$('Ticket Escalation Webhook').item.json.body.ticket.summary}` }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "node-slack-oncall",
+      "name": "Alert Support On-Call in Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1880, 120],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "slackApi": {
+          "id": "REPLACE_WITH_SLACK_CREDENTIAL_ID",
+          "name": "Plumbline Support Slack API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#ops-alerts",
+          "mode": "name"
+        },
+        "text": "={{ `[Plumbline Ticket Sync Error] Execution ${$execution.id} failed in node ${$json.error?.node?.name || $prevNode?.name || 'unknown node'} for ticket ${$('Ticket Escalation Webhook').item.json.body?.ticket?.ticketNumber || 'unknown'}. Detail: ${$json.error?.message || $json.message || 'Check n8n execution logs'}` }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "node-slack-error",
+      "name": "Alert Ops on Ticket Sync Failure",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1880, 400],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "slackApi": {
+          "id": "REPLACE_WITH_SLACK_CREDENTIAL_ID",
+          "name": "Plumbline Support Slack API"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Ticket Escalation Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Ticket Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Ticket Payload": {
+      "main": [
+        [
+          {
+            "node": "Is Ticket Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Ticket Valid?": {
+      "main": [
+        [
+          {
+            "node": "Respond 202 Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400 Invalid Ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 202 Accepted": {
+      "main": [
+        [
+          {
+            "node": "Append Ticket to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Ticket to Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Send Ticket Receipt Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Alert Ops on Ticket Sync Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Ticket Receipt Email": {
+      "main": [
+        [
+          {
+            "node": "Is P1 Urgent or Billing?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Alert Ops on Ticket Sync Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is P1 Urgent or Billing?": {
+      "main": [
+        [
+          {
+            "node": "Alert Support On-Call in Slack",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Alert Support On-Call in Slack": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Alert Ops on Ticket Sync Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "tags": [
+    {
+      "name": "customer-support"
+    },
+    {
+      "name": "auto-ticketing"
+    },
+    {
+      "name": "slack-escalation"
+    }
+  ]
+}
